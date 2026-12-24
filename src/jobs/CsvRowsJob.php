@@ -11,6 +11,7 @@
 namespace kffein\craftexportcsv\jobs;
 
 use kffein\craftexportcsv\CraftExportCsv;
+use kffein\craftexportcsv\services\Reports;
 use \Datetime;
 use craft\queue\BaseJob;
 use craft\elements\Entry;
@@ -49,11 +50,7 @@ class CsvRowsJob extends BaseJob
     public function execute($queue): void
     {
         // Open the file with append as parameters
-        $folder = CRAFT_BASE_PATH . '/storage/reports/';
-        if (!file_exists($folder)) {
-            mkdir($folder, 0777, true);
-        }
-        $exportFile = fopen($folder . $this->export['lastSavedFilename'], 'a');
+        $exportFile = fopen(CraftExportCsv::getInstance()->reportsService->requireReportPath($this->export['lastSavedFilename'] ?? null), 'a');
 
         $optionSiteId = isset($this->export['siteId']) ? $this->export['siteId'] : null;
         $optionExpireEntries = (isset($this->export['expireEntries']) && is_array($this->export['expireEntries'])) ? count($this->export['expireEntries']) : null;
@@ -132,7 +129,7 @@ class CsvRowsJob extends BaseJob
         // Loop all the lines to insert in the csv file
         // fputs($exportFile, "\xEF\xBB\xBF"); // UTF-8 BOM !!!!!
         foreach ($lines as $line) {
-            fputcsv($exportFile, $line);
+            Reports::putCsvRow($exportFile, $line);
         }
 
         // Closing the file

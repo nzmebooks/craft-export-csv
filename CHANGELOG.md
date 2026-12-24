@@ -4,6 +4,13 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](http://keepachangelog.com/) and this project adheres to [Semantic Versioning](http://semver.org/).
 
+## 5.4.1 - 2026-12-25
+### Security
+- The export filename can no longer contain a path. Reports are only ever read from, written to and deleted inside `storage/reports/`, so a filename such as `../../web/x.php` can't write, overwrite or read a file elsewhere (path traversal / arbitrary file write). Filenames are validated when settings are saved and again before a report is generated.
+- The action controllers now require a control panel request and the `accessPlugin-craft-export-csv` permission. Previously any logged-in user could reach them.
+- Generating, duplicating and deleting an export are now POST-only and CSRF-protected; the control panel buttons submit forms instead of following links.
+- CSV cells that begin with `= + - @` are prefixed with `'` so a spreadsheet does not run them as a formula (CSV injection). Plain and phone-style numbers are left unchanged.
+
 ## 5.4.0 - 2026-02-10
 ### Fix
 - Ensure saving plugin config still works with Craft CMS 5.9
