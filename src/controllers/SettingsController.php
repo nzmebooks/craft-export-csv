@@ -50,6 +50,19 @@ class SettingsController extends BaseController
     }
 
     /**
+     * Every action needs a control panel request from a user who may use
+     * this plugin (Craft's own permission for the plugin's CP section).
+     * Logged in alone isn't enough.
+     */
+    public function beforeAction($action): bool
+    {
+        $this->requireCpRequest();
+        $this->requirePermission('accessPlugin-craft-export-csv');
+
+        return parent::beforeAction($action);
+    }
+
+    /**
      * Prepare plugin settings for output
      *
      * @return \yii\web\Response
@@ -167,6 +180,13 @@ class SettingsController extends BaseController
                 'plugin' => $this->plugin
             ]);
             return null;
+        }
+
+        // Reports are written into storage/reports: the name can't hold a path
+        if (!$this->plugin->reportsService->isValidFilenameSetting($exportValue['filename'])) {
+            Craft::$app->getSession()->setError(Craft::t('craft-export-csv', 'The file name must end in .csv and use only letters, numbers, dots, dashes, underscores and the {tokens}.'));
+
+            return $this->redirect('craft-export-csv/settings');
         }
 
         // Validate that the section belongs to siteId settings
@@ -289,7 +309,8 @@ class SettingsController extends BaseController
      */
     public function actionDuplicateExport()
     {
-        $id = Craft::$app->request->getParam('id');
+        $this->requirePostRequest();
+        $id = Craft::$app->request->getRequiredBodyParam('id');
 
         $newId = $this->plugin->exportsService->duplicateExportById($id);
 
@@ -310,7 +331,8 @@ class SettingsController extends BaseController
      */
     public function actionDeleteExport()
     {
-        $id = Craft::$app->request->getParam('id');
+        $this->requirePostRequest();
+        $id = Craft::$app->request->getRequiredBodyParam('id');
 
         $this->plugin->exportsService->deleteExportById($id);
 

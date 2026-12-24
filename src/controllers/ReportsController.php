@@ -16,6 +16,8 @@ use craft\web\Controller;
 use craft\helpers\ElementHelper;
 use craft\helpers\StringHelper;
 use craft\elements\Entry;
+use yii\base\InvalidArgumentException;
+use yii\web\NotFoundHttpException;
 
 class ReportsController extends Controller
 {
@@ -48,6 +50,19 @@ class ReportsController extends Controller
     }
 
     /**
+     * Every action needs a control panel request from a user who may use
+     * this plugin (Craft's own permission for the plugin's CP section).
+     * Logged in alone isn't enough.
+     */
+    public function beforeAction($action): bool
+    {
+        $this->requireCpRequest();
+        $this->requirePermission('accessPlugin-craft-export-csv');
+
+        return parent::beforeAction($action);
+    }
+
+    /**
      *
      * @return \yii\web\Response
      * @throws \yii\base\Exception
@@ -58,8 +73,6 @@ class ReportsController extends Controller
 
         // Fetch all exports data to include in the template
         $exportsInfos = [];
-        $folder = CRAFT_BASE_PATH . '/storage/reports/';
-
         if (!empty($this->settings->exports)) {
             foreach ($this->settings->exports as $export) {
                 if ($export['sectionHandle']) {
@@ -76,7 +89,8 @@ class ReportsController extends Controller
                       $export['entry'] = $entry;
                     }
                 }
-                $export['fileExists'] = file_exists($folder . $export['lastSavedFilename']);
+                $path = $this->plugin->reportsService->getReportPath($export['lastSavedFilename'] ?? null);
+                $export['fileExists'] = $path !== null && is_file($path);
                 $exportsInfos[] = $export;
             }
         }
@@ -91,10 +105,15 @@ class ReportsController extends Controller
      */
     public function actionGenerate()
     {
-        $id = Craft::$app->request->getParam('id');
+        // It writes files and settings, so only a POST with a CSRF token
+        $this->requirePostRequest();
+        $id = Craft::$app->request->getRequiredBodyParam('id');
 
         // Get the export settings by id
         $export = $this->plugin->exportsService->getExportById($id);
+        if (!$export) {
+            throw new NotFoundHttpException('Export not found');
+        }
 
         // If for some reason there were no section selected
         if (!$export['sectionHandle']) {
@@ -108,7 +127,12 @@ class ReportsController extends Controller
                 ->redirect('craft-export-csv');
         }
 
-        $this->plugin->reportsService->generateCsvLines($export);
+        try {
+            $this->plugin->reportsService->generateCsvLines($export);
+        } catch (InvalidArgumentException $e) {
+            Craft::$app->getSession()->setError('The export’s file name must be a plain .csv file name. Edit the export and save it again.');
+            return $this->redirect('craft-export-csv');
+        }
 
         // Redirect with notice to start the queue
         Craft::$app->getSession()->setNotice('Csv generator started');
@@ -121,31 +145,20 @@ class ReportsController extends Controller
      */
     public function actionDownload()
     {
-        $id = Craft::$app->request->getParam('id');
+        $id = Craft::$app->request->getRequiredParam('id');
 
         // Fetch the export by id
         $export = $this->plugin->exportsService->getExportById($id);
 
-        $folder = CRAFT_BASE_PATH . '/storage/reports/';
+        // Only a plain .csv name inside the reports folder is ever read
+        $path = $export ? $this->plugin->reportsService->getReportPath($export['lastSavedFilename'] ?? null) : null;
+        if ($path === null || !is_file($path)) {
+            throw new NotFoundHttpException('Report not found');
+        }
 
-        // if (file_exists($folder . $export['lastSavedFilename'])) {
-        // Downlading the file
-        header('Content-Encoding: UTF-8');
-        header('Content-Type: text/csv; charset=UTF-8');
-        header(
-            sprintf('Content-Disposition: attachment; filename=%s', $this->_normalizeSlug($export['lastSavedFilename']))
-        );
-        readfile($folder . $export['lastSavedFilename']);
-        // } else {
-        //     // If it does not exist we tell the export setting to reset his
-        //     // dateUpdated so it knows it need to be regenerated
-        //     Craft::$app->getSession()->setError('File not found');
-        //     CraftExportCsv::getInstance()->exportsService->setExportDate($export['id'], null);
-        //     return Craft::$app->controller
-        //         ->redirect('craft-export-csv');
-        // }
-
-        die();
+        return $this->response->sendFile($path, basename($path), [
+            'mimeType' => 'text/csv',
+        ]);
     }
 
     private function _normalizeSlug(string $slug): string

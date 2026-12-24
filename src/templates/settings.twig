@@ -171,8 +171,9 @@
                 <p>{{ export.filename }}</p>
               </div>
               <div class="flex">
-                <a href="{{ actionUrl('craft-export-csv/settings/duplicate-export', { id: export.id }) }}" class="btn submit" >{{ 'duplicate'|t('craft-export-csv') }}</a>
-                <a href="{{ actionUrl('craft-export-csv/settings/delete-export', { id: export.id }) }}" class="btn submit" >{{ 'delete'|t('craft-export-csv') }}</a>
+                {# POST buttons (with the page form's CSRF token), not links: these change settings #}
+                <button type="button" class="btn submit formsubmit" data-action="craft-export-csv/settings/duplicate-export" data-param="id" data-value="{{ export.id }}">{{ 'duplicate'|t('craft-export-csv') }}</button>
+                <button type="button" class="btn submit formsubmit" data-action="craft-export-csv/settings/delete-export" data-param="id" data-value="{{ export.id }}" data-confirm="{{ 'Delete this export?'|t('craft-export-csv') }}">{{ 'delete'|t('craft-export-csv') }}</button>
               </div>
             </div>
 

@@ -26,9 +26,103 @@ use craft\elements\Entry;
  */
 class Reports extends Component
 {
+    /**
+     * A generated report filename: a plain .csv name, no path and no leading dot.
+     */
+    const FILENAME_PATTERN = '/^[A-Za-z0-9_-][A-Za-z0-9._-]*\.csv$/';
+
+    /**
+     * The tokens getCsvFilename() replaces in an export's filename setting.
+     */
+    const FILENAME_TOKENS = ['{timestamp}', '{Y}', '{m}', '{d}', '{H}', '{i}', '{batch}', '{section-handle}', '{entry-id}'];
+
     private $_entryFields;
     // Public Methods
     // =========================================================================
+
+    /**
+     * The folder generated reports are written to (outside the webroot).
+     */
+    public function getReportsFolder(): string
+    {
+        return CRAFT_BASE_PATH . '/storage/reports';
+    }
+
+    /**
+     * Whether a filename setting (with its {tokens}) can only ever produce a
+     * plain .csv filename. The tokens only produce letters, digits and
+     * section handles, so they are checked as a placeholder letter.
+     */
+    public function isValidFilenameSetting($filename): bool
+    {
+        if (!is_string($filename)) {
+            return false;
+        }
+
+        return (bool) preg_match(self::FILENAME_PATTERN, str_replace(self::FILENAME_TOKENS, 'x', $filename));
+    }
+
+    /**
+     * The full path of a generated report, or null if the name isn't a plain
+     * .csv filename. Every read, write and delete of a report goes through
+     * this, so a stored name like "../../web/x.html" can never leave the
+     * reports folder.
+     */
+    public function getReportPath($filename): ?string
+    {
+        if (!is_string($filename) || !preg_match(self::FILENAME_PATTERN, $filename)) {
+            return null;
+        }
+
+        return $this->getReportsFolder() . '/' . $filename;
+    }
+
+    /**
+     * Like getReportPath(), but creates the reports folder and throws if the
+     * name isn't allowed. For writing.
+     */
+    public function requireReportPath($filename): string
+    {
+        $path = $this->getReportPath($filename);
+        if ($path === null) {
+            throw new \yii\base\InvalidArgumentException('Invalid report filename');
+        }
+        \craft\helpers\FileHelper::createDirectory($this->getReportsFolder());
+
+        return $path;
+    }
+
+    /**
+     * Stop a spreadsheet treating a cell as a formula: entries can hold text
+     * from public forms, and these files are opened in Excel. Plain numbers
+     * and phone numbers such as "+64 9 123 4567" or "-5" are left alone.
+     */
+    public static function escapeCsvCell($value)
+    {
+        // Field values such as option fields or Twig markup print as strings
+        if ($value instanceof \Stringable) {
+            $value = (string) $value;
+        }
+        if (!is_string($value) || $value === '') {
+            return $value;
+        }
+        if (!in_array($value[0], ['=', '+', '-', '@', "\t", "\r"], true)) {
+            return $value;
+        }
+        if (preg_match('/^[+-]?[0-9][0-9 ().-]*$/', $value)) {
+            return $value;
+        }
+
+        return "'" . $value;
+    }
+
+    /**
+     * Write one CSV row with every cell escaped.
+     */
+    public static function putCsvRow($handle, array $row): void
+    {
+        fputcsv($handle, array_map([self::class, 'escapeCsvCell'], $row), ',', '"', '\\');
+    }
 
     /**
      * Get all entries not exported yet
@@ -61,14 +155,16 @@ class Reports extends Component
         $filename = preg_replace('/{H}/', $now->format('H'), $filename);
         $filename = preg_replace('/{i}/', $now->format('i'), $filename);
         if ($exportSettings['batch']) {
-          $filename = preg_replace('/{batch}/', $exportSettings['batch'], $filename);
+          $filename = str_replace('{batch}', (string) $exportSettings['batch'], $filename);
         }
         if ($exportSettings['sectionHandle']) {
-            $filename = preg_replace('/{section-handle}/', $exportSettings['sectionHandle'], $filename);
+            $filename = str_replace('{section-handle}', (string) $exportSettings['sectionHandle'], $filename);
         }
         if ($exportSettings['entryId'] ?? null) {
-          $filename = preg_replace('/{entry-id}/', $exportSettings['entryId'], $filename);
-      }
+          $filename = str_replace('{entry-id}', (string) $exportSettings['entryId'], $filename);
+        }
+        // An empty {batch} or {entry-id} leaves nothing behind
+        $filename = str_replace(self::FILENAME_TOKENS, '', $filename);
 
         return $filename;
     }
@@ -103,6 +199,12 @@ class Reports extends Component
      */
     public function generateCsvLines($export)
     {
+        // Refuse a filename setting that could leave the reports folder (saved
+        // before this check existed, or written into project config directly)
+        if (!$this->isValidFilenameSetting($export['filename'] ?? null)) {
+            throw new \yii\base\InvalidArgumentException('Invalid report filename');
+        }
+
         // Delete old file if exist
         $this->deleteOldReport($export);
 
@@ -442,18 +544,14 @@ class Reports extends Component
      */
     public function writeHeader($fields, $filename)
     {
-        $folder = CRAFT_BASE_PATH . '/storage/reports/';
-        if (!file_exists($folder)) {
-            mkdir($folder, 0777, true);
-        }
-        $exportFile = fopen($folder . $filename, 'w', true);
+        $exportFile = fopen($this->requireReportPath($filename), 'w');
 
         $headers = [];
         foreach ($fields as $field) {
-            $headers[] = $field['name'];
+            $headers[] = (string) ($field['name'] ?? '');
         }
         fputs($exportFile, "\xEF\xBB\xBF"); // UTF-8 BOM !!!!!
-        fputcsv($exportFile, $headers);
+        self::putCsvRow($exportFile, $headers);
 
         fclose($exportFile);
     }
@@ -490,8 +588,8 @@ class Reports extends Component
      */
     public function deleteOldReport($generatedExport)
     {
-        $filepath = CRAFT_BASE_PATH . '/storage/reports/' . $generatedExport['lastSavedFilename'];
-        if (file_exists($filepath)) {
+        $filepath = $this->getReportPath($generatedExport['lastSavedFilename'] ?? null);
+        if ($filepath !== null && is_file($filepath)) {
             unlink($filepath);
         }
     }

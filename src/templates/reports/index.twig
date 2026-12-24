@@ -21,7 +21,13 @@
             </div>
           </div>
           <div class="export-button-actions">
-            <a title="{{ 'generate'|t('craft-export-csv', {filename: export.filename }) }}" href="{{ actionUrl('craft-export-csv/reports/generate', { id: export.id }) }}" class="btn submit" >generate</a>
+            {# Generating writes files and settings, so it's a POST with a CSRF token #}
+            <form method="post" accept-charset="UTF-8" style="display: inline;">
+              {{ csrfInput() }}
+              {{ actionInput('craft-export-csv/reports/generate') }}
+              {{ hiddenInput('id', export.id) }}
+              <button type="submit" title="{{ 'generate'|t('craft-export-csv', {filename: export.filename }) }}" class="btn submit">generate</button>
+            </form>
             <a title="{{ 'download'|t('craft-export-csv', {filename: export.filename }) }}" href="{{ actionUrl('craft-export-csv/reports/download', { id: export.id }) }}" class="btn submit {{ export.fileExists ?:'disabled'}}">download</a>
           </div>
         </div>
