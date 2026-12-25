@@ -11,7 +11,6 @@
 namespace kffein\craftexportcsv\jobs;
 
 use kffein\craftexportcsv\CraftExportCsv;
-use kffein\craftexportcsv\services\Reports;
 use \Datetime;
 use craft\queue\BaseJob;
 use craft\elements\Entry;
@@ -40,7 +39,21 @@ class CsvRowsJob extends BaseJob
     public $export;
 
     /**
-     * @var bool
+     * The run this job belongs to, and which part of the report it writes
+     *
+     * @var string|null
+     */
+    public $runId;
+
+    /**
+     * @var int
+     */
+    public $part = 0;
+
+    /**
+     * Unused: only here so that jobs queued by 5.4.1 and earlier still load
+     *
+     * @var bool|null
      */
     public $last;
 
@@ -49,19 +62,30 @@ class CsvRowsJob extends BaseJob
      */
     public function execute($queue): void
     {
-        // Open the file with append as parameters
-        $exportFile = fopen(CraftExportCsv::getInstance()->reportsService->requireReportPath($this->export['lastSavedFilename'] ?? null), 'a');
+        $reports = CraftExportCsv::getInstance()->reportsService;
+        $state = CraftExportCsv::getInstance()->reportState;
+        $exportId = (string) $this->export['id'];
 
-        $optionSiteId = isset($this->export['siteId']) ? $this->export['siteId'] : null;
-        $optionExpireEntries = (isset($this->export['expireEntries']) && is_array($this->export['expireEntries'])) ? count($this->export['expireEntries']) : null;
-        $requestSite = Craft::$app->sites->getSiteById((int) $optionSiteId) !== null
-            ? Craft::$app->sites->getSiteById((int) $optionSiteId)->id
-            : Craft::$app->sites->primarySite->id;
+        if ($this->runId === null) {
+            throw new \RuntimeException('This export was started by an earlier version of the plugin. Please generate it again.');
+        }
 
-        Craft::$app->sites->setCurrentSite($requestSite);
+        // The report is already complete, or a newer run has replaced this one
+        if (!$state->isPending($exportId, $this->runId)) {
+            return;
+        }
+
+        // Written by an earlier attempt at this job
+        if ($state->hasPart($exportId, $this->runId, $this->part)) {
+            $reports->completeReport($this->export, $this->runId);
+            return;
+        }
+
+        Craft::$app->sites->setCurrentSite($reports->getExportSiteId($this->export));
 
         // Prepare the properties for the loop
         $lines = [];
+        $exportedIds = [];
         $jobDone = 0;
 
         // Get all the fields from entries once
@@ -109,37 +133,20 @@ class CsvRowsJob extends BaseJob
                 }
             }
 
-            if ($optionExpireEntries ?? null) {
-              $date = new DateTime();
-              $date->modify('-1 minute');
-
-              $entry->expiryDate = $date;
-              Craft::$app->elements->saveElement($entry);
-            }
-
             // One entry is done so we make the bar progress
             $jobDone++;
             $this->setProgress($queue, ($jobDone / count($this->entriesId)));
 
             // Add all the info array as one line
             $lines[] = $entryData;
+            $exportedIds[] = $entry->id;
         }
 
-        //throw new \Exception($lines);
-        // Loop all the lines to insert in the csv file
-        // fputs($exportFile, "\xEF\xBB\xBF"); // UTF-8 BOM !!!!!
-        foreach ($lines as $line) {
-            Reports::putCsvRow($exportFile, $line);
-        }
-
-        // Closing the file
-        fclose($exportFile);
-
-        // If it's the last job in the queue, we update the export date in the settings
-        if ($this->last) {
-            CraftExportCsv::getInstance()->exportsService->updateExportDate($this->export['id']);
-            CraftExportCsv::getInstance()->exportsService->updateExportBatch($this->export['id']);
-        }
+        $state->writePart($exportId, $this->runId, $this->part, [
+            'rows' => $lines,
+            'entriesId' => $exportedIds,
+        ]);
+        $reports->completeReport($this->export, $this->runId);
 
         // Job done
         $this->setProgress($queue, 1);

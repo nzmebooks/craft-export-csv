@@ -21,7 +21,7 @@
             </div>
           </div>
           <div class="export-button-actions">
-            {# Generating writes files and settings, so it's a POST with a CSRF token #}
+            {# Generating writes files and can expire entries, so it's a POST with a CSRF token #}
             <form method="post" accept-charset="UTF-8" style="display: inline;">
               {{ csrfInput() }}
               {{ actionInput('craft-export-csv/reports/generate') }}

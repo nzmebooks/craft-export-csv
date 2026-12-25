@@ -4,6 +4,14 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](http://keepachangelog.com/) and this project adheres to [Semantic Versioning](http://semver.org/).
 
+## 5.4.2 - 2026-12-25
+### Fixed
+- Reports can be generated when `allowAdminChanges` is off. The latest filename, date and batch number were saved to project config, which Craft refuses in that case. They're now kept in `storage/reports/.data/`, so a deploy no longer resets them either. Existing values are used until the next report.
+- The previous report is only deleted once the new one is complete, so a failed run no longer loses it.
+- Entries are only expired once they're in a completed report. Before, a run that failed part-way could expire entries that no report contained.
+- Retrying an export job no longer adds its rows twice.
+- Generating a duplicated export no longer deletes the original's report.
+
 ## 5.4.1 - 2026-12-25
 ### Security
 - The export filename can no longer contain a path. Reports are only ever read from, written to and deleted inside `storage/reports/`, so a filename such as `../../web/x.php` can't write, overwrite or read a file elsewhere (path traversal / arbitrary file write). Filenames are validated when settings are saved and again before a report is generated.

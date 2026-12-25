@@ -75,6 +75,7 @@ class ReportsController extends Controller
         $exportsInfos = [];
         if (!empty($this->settings->exports)) {
             foreach ($this->settings->exports as $export) {
+                $export = $this->plugin->reportState->apply($export);
                 if ($export['sectionHandle']) {
                     $section = Craft::$app->getEntries()->getSectionByHandle($export['sectionHandle']);
                     $export['section'] = $section;
@@ -105,7 +106,7 @@ class ReportsController extends Controller
      */
     public function actionGenerate()
     {
-        // It writes files and settings, so only a POST with a CSRF token
+        // It writes files and can expire entries, so only a POST with a CSRF token
         $this->requirePostRequest();
         $id = Craft::$app->request->getRequiredBodyParam('id');
 
@@ -151,7 +152,7 @@ class ReportsController extends Controller
         $export = $this->plugin->exportsService->getExportById($id);
 
         // Only a plain .csv name inside the reports folder is ever read
-        $path = $export ? $this->plugin->reportsService->getReportPath($export['lastSavedFilename'] ?? null) : null;
+        $path = $export ? $this->plugin->reportsService->getReportPath($this->plugin->reportState->apply($export)['lastSavedFilename']) : null;
         if ($path === null || !is_file($path)) {
             throw new NotFoundHttpException('Report not found');
         }

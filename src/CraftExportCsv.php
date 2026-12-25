@@ -14,6 +14,7 @@ namespace kffein\craftexportcsv;
 
 use kffein\craftexportcsv\services\Reports;
 use kffein\craftexportcsv\services\Exports;
+use kffein\craftexportcsv\services\ReportState;
 use kffein\craftexportcsv\variables\CraftExportCsvVariable;
 use kffein\craftexportcsv\models\Settings;
 use Craft;
@@ -34,6 +35,7 @@ use yii\db\Query;
  *
  * @property  Reports $reportsService
  * @property  Exports $exportsService
+ * @property  ReportState $reportState
  * @property  Settings $settings
  * @method    Settings getSettings()
  */
@@ -90,6 +92,7 @@ class CraftExportCsv extends Plugin
         $this->setComponents([
             'reportsService' => Reports::class,
             'exportsService' => Exports::class,
+            'reportState' => ReportState::class,
         ]);
 
         $this->verifyQueueStates();

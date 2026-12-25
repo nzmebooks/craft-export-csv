@@ -120,54 +120,11 @@ class Exports extends Component
     }
 
     /**
-     * Update export date if report has been generated
-     * @param string $id
-     */
-    public function updateExportDate($id)
-    {
-        foreach ($this->settings->exports as $key => $export) {
-            if ($export['id'] == $id) {
-                $this->settings->exports[$key]['dateUpdated'] = time();
-            }
-        }
-
-        Craft::$app->getPlugins()->savePluginSettings($this->plugin, ['exports' => $this->settings->exports]);
-    }
-
-    /**
      * Return formated date
      * @param int $timestamp
      */
     public function getDateUpdatedFormated($timestamp)
     {
         return date("F j, Y, g:i a", $timestamp);
-    }
-
-    /**
-     * Set dateUpdated data of export with specified value
-     * @param string $id
-     * @param int $value
-     */
-    public function setExportDate($id, $value)
-    {
-        foreach ($this->settings->exports as $key => $export) {
-            if ($export['id'] == $id) {
-                $this->settings->exports[$key]['dateUpdated'] = $value;
-            }
-        }
-        Craft::$app->getPlugins()->savePluginSettings($this->plugin, ['exports' => $this->settings->exports]);
-    }
-    /**
-     * Update batch if report has been generated
-     * @param string $id
-     */
-    public function updateExportBatch($id)
-    {
-        foreach ($this->settings->exports as $key => $export) {
-            if ($export['id'] == $id) {
-                $this->settings->exports[$key]['batch'] = intval($this->settings->exports[$key]['batch']) + 1;
-            }
-        }
-        Craft::$app->getPlugins()->savePluginSettings($this->plugin, ['exports' => $this->settings->exports]);
     }
 }

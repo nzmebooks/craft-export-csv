@@ -12,6 +12,7 @@ namespace kffein\craftexportcsv\services;
 
 use kffein\craftexportcsv\CraftExportCsv;
 use kffein\craftexportcsv\jobs\CsvRowsJob;
+use kffein\craftexportcsv\jobs\ExpireEntriesJob;
 use \Datetime;
 use Craft;
 use craft\base\Component;
@@ -205,12 +206,6 @@ class Reports extends Component
             throw new \yii\base\InvalidArgumentException('Invalid report filename');
         }
 
-        // Delete old file if exist
-        $this->deleteOldReport($export);
-
-        // Generate temporary filename
-        $export = $this->setExportTemporaryName($export);
-
         // Get the number of rows the job should be divided
         $numberOfRows = $export['numberOfRows'] ? $export['numberOfRows'] : 100;
 
@@ -225,38 +220,125 @@ class Reports extends Component
             $export['deduplicateByField'] ?? null
         );
 
-        // Overwrite file with just the header before adding rows
-        $this->writeHeader($export['fields'], $export['lastSavedFilename']);
+        // The jobs each write their rows to a part file, and whichever finishes
+        // last builds the report (see completeReport). The current report stays
+        // available until then.
+        $state = CraftExportCsv::getInstance()->reportState;
+        $exportId = (string) $export['id'];
+        $export = $state->apply($export);
+        $chunks = array_chunk($entriesId, (int) $numberOfRows) ?: [[]];
+        $runId = bin2hex(random_bytes(8));
+        $filename = $this->getCsvFilename($export);
+        $this->requireReportPath($filename);
 
-        // Dividing the jobs
-        $numberOfJobs = floor(count($entriesId) / $numberOfRows);
+        $state->lock($exportId, function() use ($state, $exportId, $runId, $filename, $chunks) {
+            // A newer run replaces one still in progress, whose jobs then do nothing
+            $state->deleteParts($exportId);
+            $state->write($exportId, array_merge($state->read($exportId), [
+                'pending' => ['runId' => $runId, 'filename' => $filename, 'parts' => count($chunks)],
+            ]));
+        });
 
-        $rowStart = 0;
-        for ($i = 0; $i <= $numberOfJobs; $i++) {
-            // Loop parameters
-            $last = false;
-            $idsChunk = [];
+        foreach ($chunks as $index => $chunk) {
+            Craft::$app->queue->push(new CsvRowsJob([
+                'entriesId' => $chunk,
+                'export' => $export,
+                'runId' => $runId,
+                'part' => $index,
+            ]));
+        }
+    }
 
-            // only get the ids up to the number of rows limit
-            for ($j = $rowStart; $j < ($rowStart + $numberOfRows); $j++) {
-                if (isset($entriesId[$j])) {
-                    $idsChunk[] = $entriesId[$j];
+    /**
+     * Builds the report if every part of the run has been written. Only then is
+     * the previous report deleted and, if the export asks for it, are its
+     * entries expired: they're left out of the next report, so they must be
+     * in this one first.
+     */
+    public function completeReport(array $export, string $runId): void
+    {
+        $state = CraftExportCsv::getInstance()->reportState;
+        $exportId = (string) $export['id'];
+
+        $state->lock($exportId, function() use ($state, $export, $exportId, $runId) {
+            if (!$state->isPending($exportId, $runId)) {
+                return;
+            }
+
+            $pending = $state->read($exportId)['pending'];
+            for ($i = 0; $i < $pending['parts']; $i++) {
+                if (!$state->hasPart($exportId, $runId, $i)) {
+                    return;
                 }
             }
 
-            // The job need to know if it's the last one
-            if ($i >= $numberOfJobs) {
-                $last = true;
+            $path = $this->requireReportPath($pending['filename']);
+            $temp = $path . '.' . $runId . '.tmp';
+            $entriesId = $this->writeReport($temp, $export['fields'], $exportId, $runId, $pending['parts']);
+            if (!rename($temp, $path)) {
+                throw new \RuntimeException('Could not save the report.');
             }
 
-            // Pushing a new job in queue
-            Craft::$app->queue->push(new CsvRowsJob([
-                'entriesId' => $idsChunk,
-                'export' => $export,
-                'last' => $last,
-            ]));
-            $rowStart += $numberOfRows;
+            // Queued before the run is marked complete: if this fails, the job
+            // can be retried and nothing is missed
+            if (is_array($export['expireEntries'] ?? null) && $export['expireEntries']) {
+                foreach (array_chunk($entriesId, 100) as $chunk) {
+                    Craft::$app->queue->push(new ExpireEntriesJob([
+                        'entriesId' => $chunk,
+                        'siteId' => $this->getExportSiteId($export),
+                    ]));
+                }
+            }
+
+            $previous = $state->apply($export);
+            $state->write($exportId, [
+                'filename' => $pending['filename'],
+                'dateUpdated' => time(),
+                'batch' => $previous['batch'] + 1,
+            ]);
+            $state->deleteParts($exportId);
+            $this->deleteOldReport($previous, $pending['filename']);
+        });
+    }
+
+    /**
+     * Writes the header and every part's rows, and returns the IDs of the entries.
+     *
+     * @return int[]
+     */
+    private function writeReport(string $path, $fields, string $exportId, string $runId, int $parts): array
+    {
+        $state = CraftExportCsv::getInstance()->reportState;
+        $entriesId = [];
+        $file = fopen($path, 'w');
+        if ($file === false) {
+            throw new \RuntimeException('Could not create the report.');
         }
+
+        try {
+            $this->writeHeader($fields, $file);
+            for ($i = 0; $i < $parts; $i++) {
+                $part = $state->readPart($exportId, $runId, $i);
+                foreach ($part['rows'] as $row) {
+                    self::putCsvRow($file, $row);
+                }
+                array_push($entriesId, ...$part['entriesId']);
+            }
+        } finally {
+            fclose($file);
+        }
+
+        return $entriesId;
+    }
+
+    /**
+     * The site an export reads from: its own setting, or the primary site.
+     */
+    public function getExportSiteId($export): int
+    {
+        $site = Craft::$app->sites->getSiteById((int) ($export['siteId'] ?? 0));
+
+        return $site !== null ? $site->id : Craft::$app->sites->primarySite->id;
     }
 
     /**
@@ -542,55 +624,39 @@ class Reports extends Component
      * @param string $filename
      * @return void
      */
-    public function writeHeader($fields, $filename)
+    public function writeHeader($fields, $exportFile)
     {
-        $exportFile = fopen($this->requireReportPath($filename), 'w');
-
         $headers = [];
         foreach ($fields as $field) {
             $headers[] = (string) ($field['name'] ?? '');
         }
         fputs($exportFile, "\xEF\xBB\xBF"); // UTF-8 BOM !!!!!
         self::putCsvRow($exportFile, $headers);
-
-        fclose($exportFile);
     }
 
     /**
-     * Convert the filename and save it in the exports settings. It need to be returned to use the latest config saved.
+     * Deletes an export's previous report, once a new one has replaced it.
      *
-     * @param array $generatedExport
-     * @return array
-     */
-    public function setExportTemporaryName($generatedExport)
-    {
-        $plugin = CraftExportCsv::$plugin;
-        $settings = $plugin->getSettings();
-        foreach ($settings->exports as $key => $export) {
-            // Find the same export settings and add a last saved name informations to
-            // keep track of the file on the server.
-            if ($export['id'] == $generatedExport['id']) {
-                $settings->exports[$key]['lastSavedFilename'] = $this->getCsvFilename($generatedExport);
-                if (!Craft::$app->getPlugins()->savePluginSettings($plugin, ['exports' => $settings->exports])) {
-                    Craft::$app->getSession()->setError(Craft::t('app', 'Could not save plugin settings.'));
-                }
-                return $settings->exports[$key];
-            }
-        }
-        return $generatedExport;
-    }
-
-    /**
-     * Delete file based on lastSavedFilename before updating the generated file.
-     *
-     * @param array $generatedExport
+     * @param array $export The export as it was before the new report
+     * @param string $newFilename
      * @return void
      */
-    public function deleteOldReport($generatedExport)
+    public function deleteOldReport(array $export, string $newFilename)
     {
-        $filepath = $this->getReportPath($generatedExport['lastSavedFilename'] ?? null);
-        if ($filepath !== null && is_file($filepath)) {
-            unlink($filepath);
+        $filename = $export['lastSavedFilename'] ?? null;
+        $path = $this->getReportPath($filename);
+        if ($path === null || $filename === $newFilename || !is_file($path)) {
+            return;
         }
+
+        // A duplicated export starts out pointing at the original's report
+        $plugin = CraftExportCsv::getInstance();
+        foreach ($plugin->getSettings()->exports ?? [] as $other) {
+            if ($other['id'] !== $export['id'] && $plugin->reportState->apply($other)['lastSavedFilename'] === $filename) {
+                return;
+            }
+        }
+
+        unlink($path);
     }
 }
