@@ -11,11 +11,12 @@ use Craft;
 use craft\base\Component;
 use craft\helpers\FileHelper;
 use craft\helpers\Json;
+use craft\queue\Queue;
 use kffein\craftexportcsv\CraftExportCsv;
 
 /**
  * What changes each time a report is generated: the latest filename, its date,
- * the batch number and the run in progress.
+ * the batch number, the run in progress and the entries still to be expired.
  *
  * This isn't a setting, so it's kept beside the reports instead of in project
  * config. Craft refuses project config changes when allowAdminChanges is off,
@@ -79,6 +80,53 @@ class ReportState extends Component
     public function isPending(string $exportId, string $runId): bool
     {
         return ($this->read($exportId)['pending']['runId'] ?? null) === $runId;
+    }
+
+    /**
+     * How the latest run is going: 'generating', 'failed', or null if none is
+     * in progress.
+     */
+    public function getRunStatus(string $exportId): ?string
+    {
+        $pending = $this->read($exportId)['pending'] ?? null;
+        if ($pending === null) {
+            return null;
+        }
+
+        // The jobs are still being queued, or the run was started by 5.4.2
+        if (!isset($pending['jobIds'])) {
+            return time() - ($pending['startedAt'] ?? 0) < 300 ? 'generating' : 'failed';
+        }
+
+        $queue = Craft::$app->getQueue();
+        $active = false;
+        foreach ($pending['jobIds'] as $jobId) {
+            $status = $queue->status($jobId);
+            if ($status === Queue::STATUS_FAILED) {
+                return 'failed';
+            }
+            $active = $active || $status !== Queue::STATUS_DONE;
+        }
+
+        if ($active) {
+            return 'generating';
+        }
+
+        // The jobs are gone. Look again, as the last one may only just have
+        // finished; if the run is still in progress, it was cancelled.
+        return $this->isPending($exportId, $pending['runId']) ? 'failed' : null;
+    }
+
+    /**
+     * Records that entries in the current report no longer need expiring.
+     */
+    public function finishExpiring(string $exportId, array $entriesId): void
+    {
+        $this->lock($exportId, function() use ($exportId, $entriesId) {
+            $state = $this->read($exportId);
+            $state['expiring'] = array_values(array_diff($state['expiring'] ?? [], $entriesId));
+            $this->write($exportId, $state);
+        });
     }
 
     public function writePart(string $exportId, string $runId, int $index, array $part): void

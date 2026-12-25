@@ -90,13 +90,28 @@ class ReportsController extends Controller
                       $export['entry'] = $entry;
                     }
                 }
-                $path = $this->plugin->reportsService->getReportPath($export['lastSavedFilename'] ?? null);
-                $export['fileExists'] = $path !== null && is_file($path);
+                $export['report'] = $this->describeReport($export);
                 $exportsInfos[] = $export;
             }
         }
 
         return $this->renderTemplate('craft-export-csv/reports/index', ['exports' => $exportsInfos]);
+    }
+
+    /**
+     * What the reports page needs to keep itself up to date while a report is
+     * being generated.
+     */
+    public function actionStatus()
+    {
+        $this->requireAcceptsJson();
+
+        $reports = [];
+        foreach ($this->settings->exports ?? [] as $export) {
+            $reports[$export['id']] = $this->describeReport($export);
+        }
+
+        return $this->asJson(['reports' => (object) $reports]);
     }
 
     /**
@@ -129,7 +144,10 @@ class ReportsController extends Controller
         }
 
         try {
-            $this->plugin->reportsService->generateCsvLines($export);
+            if (!$this->plugin->reportsService->generateCsvLines($export)) {
+                Craft::$app->getSession()->setNotice(Craft::t('craft-export-csv', 'nothing-to-export'));
+                return $this->redirect('craft-export-csv');
+            }
         } catch (InvalidArgumentException $e) {
             Craft::$app->getSession()->setError('The export’s file name must be a plain .csv file name. Edit the export and save it again.');
             return $this->redirect('craft-export-csv');
@@ -160,6 +178,26 @@ class ReportsController extends Controller
         return $this->response->sendFile($path, basename($path), [
             'mimeType' => 'text/csv',
         ]);
+    }
+
+    /**
+     * Whether a run is in progress, and what there is to download meanwhile.
+     */
+    private function describeReport($export): array
+    {
+        // Read before the filename, so that a run which finishes in between is
+        // reported on the next request instead of with the old filename
+        $status = $this->plugin->reportState->getRunStatus((string) $export['id']);
+        $export = $this->plugin->reportState->apply($export);
+        $path = $this->plugin->reportsService->getReportPath($export['lastSavedFilename']);
+
+        return [
+            'status' => $status,
+            'fileExists' => $path !== null && is_file($path),
+            'lastExport' => $export['dateUpdated'] ? $this->plugin->exportsService->getDateUpdatedFormated($export['dateUpdated']) : null,
+            // Goes up with each completed report
+            'batch' => $export['batch'],
+        ];
     }
 
     private function _normalizeSlug(string $slug): string

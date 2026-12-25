@@ -57,4 +57,10 @@ return [
     'configure-report' => 'Configurer un rapport',
     'no-result' => 'Aucune entrée à télécharger',
     'reports-list' => 'Liste de rapport',
+    'download-button' => 'télécharger',
+    'download-previous-button' => 'télécharger le rapport précédent',
+    'generating' => 'Génération en cours…',
+    'generate-failed' => 'Le rapport n’a pas pu être généré. Le rapport précédent, s’il existe, est toujours disponible.',
+    'report-ready' => 'Votre rapport est prêt à être téléchargé.',
+    'nothing-to-export' => 'Il n’y a rien de nouveau à exporter, donc aucun rapport n’a été généré. Le rapport précédent, s’il existe, est toujours disponible.',
 ];

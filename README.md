@@ -53,7 +53,7 @@ You can also configure the number of rows to be execute for each job. This preve
 
 ![Screenshot](resources/img/reports.png)
 
-On Export CSV plugin page, you can manage exports. Then you can download the last version of the file generated. Generating a new file replaces the previous csv file once the new one is complete.
+On Export CSV plugin page, you can manage exports. Then you can download the last version of the file generated. Reports are generated in the background, and the download button is enabled when the file is ready. Generating a new file replaces the previous csv file once the new one is complete. If there's nothing to export, the previous file is kept.
 
 Exports themselves are stored in project config, so they can only be created or edited where `allowAdminChanges` is on. Generating and downloading reports works with it off. The latest filename, date and batch number are kept in `storage/reports/.data/`: include that folder if you move the reports to another server.
 

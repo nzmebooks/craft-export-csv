@@ -38,3 +38,7 @@
 .reports-section hr{
 	clear:both;
 }
+
+.report-status:not(:empty) {
+	margin-left: 24px;
+}

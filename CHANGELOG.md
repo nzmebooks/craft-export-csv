@@ -4,6 +4,14 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](http://keepachangelog.com/) and this project adheres to [Semantic Versioning](http://semver.org/).
 
+## 5.4.3 - 2026-12-25
+### Added
+- The reports page now shows when a report is being generated, and enables the download button when it's ready. Before, the page had to be refreshed. It also shows when a report couldn't be generated.
+
+### Fixed
+- Generating a report when there's nothing to export no longer replaces the current report with an empty one. For exports that expire their entries, that could delete the only copy.
+- Entries waiting to be expired are left out of the next report, so generating again straight away can't replace the report they're in.
+
 ## 5.4.2 - 2026-12-25
 ### Fixed
 - Reports can be generated when `allowAdminChanges` is off. The latest filename, date and batch number were saved to project config, which Craft refuses in that case. They're now kept in `storage/reports/.data/`, so a deploy no longer resets them either. Existing values are used until the next report.
