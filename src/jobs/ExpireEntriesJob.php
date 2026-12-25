@@ -4,6 +4,7 @@ namespace kffein\craftexportcsv\jobs;
 
 use Craft;
 use craft\elements\Entry;
+use kffein\craftexportcsv\CraftExportCsv;
 use craft\queue\BaseJob;
 
 /**
@@ -21,6 +22,11 @@ class ExpireEntriesJob extends BaseJob
      */
     public $siteId;
 
+    /**
+     * @var string|null
+     */
+    public $exportId;
+
     public function execute($queue): void
     {
         $entries = Entry::find()->id($this->entriesId ?: [0])->siteId($this->siteId)->status(null)->all();
@@ -35,6 +41,11 @@ class ExpireEntriesJob extends BaseJob
                 }
             }
             $this->setProgress($queue, ($i + 1) / count($entries));
+        }
+
+        // Not set on jobs queued by 5.4.2
+        if ($this->exportId !== null) {
+            CraftExportCsv::getInstance()->reportState->finishExpiring($this->exportId, $this->entriesId);
         }
     }
 

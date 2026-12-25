@@ -198,7 +198,7 @@ class Reports extends Component
      *
      * @var array
      */
-    public function generateCsvLines($export)
+    public function generateCsvLines($export): bool
     {
         // Refuse a filename setting that could leave the reports folder (saved
         // before this check existed, or written into project config directly)
@@ -225,8 +225,18 @@ class Reports extends Component
         // available until then.
         $state = CraftExportCsv::getInstance()->reportState;
         $exportId = (string) $export['id'];
+
+        // Already in the current report, and about to be expired by the queue
+        $entriesId = array_values(array_diff($entriesId, $state->read($exportId)['expiring'] ?? []));
+
+        // An empty report would replace the current one, which may be the only
+        // copy of entries that were expired when it was made
+        if (!$entriesId) {
+            return false;
+        }
+
         $export = $state->apply($export);
-        $chunks = array_chunk($entriesId, (int) $numberOfRows) ?: [[]];
+        $chunks = array_chunk($entriesId, (int) $numberOfRows);
         $runId = bin2hex(random_bytes(8));
         $filename = $this->getCsvFilename($export);
         $this->requireReportPath($filename);
@@ -235,18 +245,30 @@ class Reports extends Component
             // A newer run replaces one still in progress, whose jobs then do nothing
             $state->deleteParts($exportId);
             $state->write($exportId, array_merge($state->read($exportId), [
-                'pending' => ['runId' => $runId, 'filename' => $filename, 'parts' => count($chunks)],
+                'pending' => ['runId' => $runId, 'filename' => $filename, 'parts' => count($chunks), 'startedAt' => time()],
             ]));
         });
 
+        $jobIds = [];
         foreach ($chunks as $index => $chunk) {
-            Craft::$app->queue->push(new CsvRowsJob([
+            $jobIds[] = Craft::$app->queue->push(new CsvRowsJob([
                 'entriesId' => $chunk,
                 'export' => $export,
                 'runId' => $runId,
                 'part' => $index,
             ]));
         }
+
+        // Lets the reports page tell a run that failed from one still in progress
+        $state->lock($exportId, function() use ($state, $exportId, $runId, $jobIds) {
+            if ($state->isPending($exportId, $runId)) {
+                $current = $state->read($exportId);
+                $current['pending']['jobIds'] = $jobIds;
+                $state->write($exportId, $current);
+            }
+        });
+
+        return true;
     }
 
     /**
@@ -275,17 +297,31 @@ class Reports extends Component
             $path = $this->requireReportPath($pending['filename']);
             $temp = $path . '.' . $runId . '.tmp';
             $entriesId = $this->writeReport($temp, $export['fields'], $exportId, $runId, $pending['parts']);
+
+            // The entries changed status after the run started: keep the current report
+            if (!$entriesId) {
+                unlink($temp);
+                $current = $state->read($exportId);
+                unset($current['pending']);
+                $state->write($exportId, $current);
+                $state->deleteParts($exportId);
+                return;
+            }
+
             if (!rename($temp, $path)) {
                 throw new \RuntimeException('Could not save the report.');
             }
 
             // Queued before the run is marked complete: if this fails, the job
             // can be retried and nothing is missed
+            $expiring = $state->read($exportId)['expiring'] ?? [];
             if (is_array($export['expireEntries'] ?? null) && $export['expireEntries']) {
+                $expiring = array_values(array_unique(array_merge($expiring, $entriesId)));
                 foreach (array_chunk($entriesId, 100) as $chunk) {
                     Craft::$app->queue->push(new ExpireEntriesJob([
                         'entriesId' => $chunk,
                         'siteId' => $this->getExportSiteId($export),
+                        'exportId' => $exportId,
                     ]));
                 }
             }
@@ -295,6 +331,7 @@ class Reports extends Component
                 'filename' => $pending['filename'],
                 'dateUpdated' => time(),
                 'batch' => $previous['batch'] + 1,
+                'expiring' => $expiring,
             ]);
             $state->deleteParts($exportId);
             $this->deleteOldReport($previous, $pending['filename']);

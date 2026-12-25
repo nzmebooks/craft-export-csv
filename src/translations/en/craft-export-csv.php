@@ -61,4 +61,10 @@ return [
     'configure-report' => 'Configure a report',
     'no-result' => 'No entry to download.',
     'reports-list' => 'List of reports',
+    'download-button' => 'download',
+    'download-previous-button' => 'download previous report',
+    'generating' => 'Generating…',
+    'generate-failed' => 'The report couldn’t be generated. Any previous report is still available.',
+    'report-ready' => 'Your report is ready to download.',
+    'nothing-to-export' => 'There’s nothing new to export, so no report was generated. Any previous report is still available.',
 ];

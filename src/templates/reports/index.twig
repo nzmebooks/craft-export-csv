@@ -1,6 +1,7 @@
 {% extends "_layouts/cp" %}
 
 {% do view.registerAssetBundle("kffein\\craftexportcsv\\assetbundles\\craftexportcsv\\CraftExportCsvAsset") %}
+{% do view.registerTranslations('craft-export-csv', ['download-button', 'download-previous-button', 'generating', 'generate-failed', 'report-ready', 'nothing-to-export']) %}
 {% set title  = "reports-label"|t('craft-export-csv') %}
 
 {% block content %}
@@ -12,12 +13,16 @@
       {% if export.section is defined %}
         {{ loop.index > 1 ? '<hr />'}}
         <h2>{{ 'generate-heading'|t('craft-export-csv', {sectionName: export.section.name }) }}</h2>
-        <div class="reports-section">
+        {% set generating = export.report.status == 'generating' %}
+        <div class="reports-section" data-export-id="{{ export.id }}" data-status="{{ export.report.status }}" data-batch="{{ export.report.batch }}">
           <div class="flex align-start">
             <p><a href="{{ url('craft-export-csv/settings', { id: export.id }) }}">{{ export.name }}</a></p>
             <div class="last-modified">
               <label for="last-modified__{{export.id}}">Last export: </label>
-              <span id="last-modified__{{export.id}}">{{export.dateUpdated is defined and export.dateUpdated is not empty ? craft.exportsService.getDateUpdatedFormated(export.dateUpdated):'none'}}</span>
+              <span id="last-modified__{{export.id}}" data-last-export>{{ export.report.lastExport ?? 'none' }}</span>
+            </div>
+            <div class="report-status{{ export.report.status == 'failed' ? ' error' }}" role="status" data-report-status>
+              {{- generating ? 'generating'|t('craft-export-csv') : (export.report.status == 'failed' ? 'generate-failed'|t('craft-export-csv')) -}}
             </div>
           </div>
           <div class="export-button-actions">
@@ -26,9 +31,9 @@
               {{ csrfInput() }}
               {{ actionInput('craft-export-csv/reports/generate') }}
               {{ hiddenInput('id', export.id) }}
-              <button type="submit" title="{{ 'generate'|t('craft-export-csv', {filename: export.filename }) }}" class="btn submit">generate</button>
+              <button type="submit" title="{{ 'generate'|t('craft-export-csv', {filename: export.filename }) }}" class="btn submit{{ generating ? ' disabled' }}" {{ generating ? 'disabled' }} data-generate>generate</button>
             </form>
-            <a title="{{ 'download'|t('craft-export-csv', {filename: export.filename }) }}" href="{{ actionUrl('craft-export-csv/reports/download', { id: export.id }) }}" class="btn submit {{ export.fileExists ?:'disabled'}}">download</a>
+            <a title="{{ 'download'|t('craft-export-csv', {filename: export.filename }) }}" href="{{ actionUrl('craft-export-csv/reports/download', { id: export.id }) }}" class="btn submit{{ export.report.fileExists ? '' : ' disabled' }}" {% if not export.report.fileExists %}aria-disabled="true" tabindex="-1"{% endif %} data-download>{{ (generating and export.report.fileExists ? 'download-previous-button' : 'download-button')|t('craft-export-csv') }}</a>
           </div>
         </div>
       {% endif %}
